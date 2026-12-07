@@ -41,7 +41,8 @@ The data (about 5.7 GB) is git-ignored and is never modified by the code.
 2. **`DeepSORT baseline.ipynb`**: Faster R-CNN → DeepSORT. Our own Faster R-CNN (torchvision ResNet-50-FPN, COCO
    weights) detects people in each frame, DeepSORT tracks them, and TrackEval scores MOT17-10 and MOT17-13. It runs
    end to end every time (about 3 minutes on the GPU). Results in `outputs/deepsort/`: `results.csv` (scores and
-   speed), the tracker files, the detector's boxes (`detections/`) and the figures.
+   speed), the tracker files, the detector's boxes (`detections/`) and the figures. Section 8 runs DeepSORT on the
+   ground-truth boxes, for the report's identification metric (`trackers/DeepSORT_on_ground_truth/`).
 3. **`Detector.ipynb`**: fine-tunes Ultralytics YOLO11l (COCO weights, `models/yolo11/yolo11l.pt`) on the training
    videos to find people. It gives boxes only: YOLO's tracker and IDs are never used. Optuna tunes the learning rate,
    frozen layers and image size on MOT17-10 (mAP@0.5); each trial keeps its best epoch and stops after 5 epochs with
@@ -52,14 +53,27 @@ The data (about 5.7 GB) is git-ignored and is never modified by the code.
    transformer (crop → 16 × 16 patch tokens + the box's position → 4 transformer layers → vector), trained from scratch
    and tuned with Optuna on MOT17-10 (IDF1: how long each person keeps one ID). The tracker remembers each person for
    10 frames after it last saw them, and the transformer trains on pairs of frames up to 10 apart. It compares the result with the DeepSORT baseline, versions 1 and 2, and
-   the overlap rule on the same YOLO boxes. It ends with every trial's curves (M.11) and a check of what each part of
+   the overlap rule on the same YOLO boxes. M.10 shows the final model's sample images (four MOT17-13 frames in three
+   2 × 2 grids: original, object detection, object identification) and its training, validation and testing loss per
+   epoch; these are the notebook's only graphs. It ends with every trial's validation IDF1 per epoch (M.11, a table) and a check of what each part of
    the transformer adds on the validation video (M.12: box position, image, each layer). M.13 gathers the results in
    one folder, `outputs/summary/`: `model_metrics.csv` (every number for your model), `baseline_comparison.csv` (every
    tracker against the baseline, both videos) and `video/` (trackers frame by frame, each with a per-frame table:
    your best tracker on both videos, and on the test video also the DeepSORT baseline, the overlap rule and your
-   first iteration). **Off-the-shelf ID encoder:** set `ID_ENCODER = "clipreid"` in M.0 and run
+   first iteration). M.14 adds your best model's videos of 3 training videos (MOT17-02, 09, 11: ID switches marked)
+   and 4 MOT17 test-set videos (MOT17-01, 07, 08, 14: no ground truth, so IDs only), running YOLO on them first.
+   M.16 runs your transformer on the ground-truth boxes, for the report's identification metric
+   (`trackers/best_on_ground_truth/`). **Off-the-shelf ID encoder:** set `ID_ENCODER = "clipreid"` in M.0 and run
    it again (CLIP-ReID ViT-B/16, needs `models/clipreid/ViT-CLIP-ReID_MSMT17.pth`); the detector is not retrained.
    Results in `outputs/model/<encoder>/`.
+5. **`Report metrics.ipynb`**: the final report's three metrics, measured by the same code (TrackEval, MOT17's rules)
+   for the baseline and the model. It runs no model: it reads the other notebooks' boxes and tracker files.
+   * **Object detection: MODA** (Multiple Object Detection Accuracy), Faster R-CNN's boxes vs YOLO11's.
+   * **Object identification: IDF1** (ID F1 score), DeepSORT vs your transformer, both given the same ground-truth
+     boxes (baseline section 8 and M.16).
+   * **Total: MOTA** (Multiple Object Tracking Accuracy), Faster R-CNN → DeepSORT vs YOLO11 → transformer.
+
+   Results in `outputs/summary/report_metrics.csv` and `report_metrics.png`.
 
 **Stopping and resuming (both searches):** stop the kernel, or shut the PC down, at any time. Run the notebook again
 (Restart kernel → Run all): finished runs are read back, a run stopped part-way continues from its last finished
