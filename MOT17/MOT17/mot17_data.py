@@ -1,5 +1,6 @@
 """Shared MOT17 data code. WRITTEN BY 'Exploratory data analysis.ipynb': edit it there, then re-run that notebook."""
 import json
+import random
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +10,7 @@ from PIL import Image
 from torch.utils.data import Dataset, DataLoader
 from torchvision.transforms import functional as TF
 
-DATA_ROOT = Path(__file__).resolve().parent        # MOT17/MOT17 (train/ and test/ are read-only)
+DATA_ROOT = Path(__file__).resolve().parent        # MOT17/MOT17 (train/ and test/ are only read)
 PROJECT_ROOT = DATA_ROOT.parents[1]
 PREPARED = PROJECT_ROOT / "outputs" / "data"        # written by the EDA notebook
 WIDTH, HEIGHT = 1920, 1088                          # the model's input size
@@ -27,7 +28,7 @@ def open_frame(image_path):
 
 
 def boxes_to_pixels(boxes, image_width, image_height):
-    """(cx, cy, w, h) fractions of the frame -> left, top, width, height in pixels.
+    """Boxes as (cx, cy, w, h) fractions of the frame -> left, top, width, height in pixels of the original frame.
     Rounded to 6 decimals, so the round trip gives back exactly the whole-pixel values of gt.txt."""
     w, h = boxes["w"] * image_width, boxes["h"] * image_height
     return pd.DataFrame({"left": boxes["cx"] * image_width - w / 2, "top": boxes["cy"] * image_height - h / 2,
@@ -35,14 +36,15 @@ def boxes_to_pixels(boxes, image_width, image_height):
 
 
 class MOT17Frames(Dataset):
-    """One item per frame of a split: image [3, 1088, 1920] (resized, 0-1, normalized), boxes [N, 4]
-    (cx, cy, w, h fractions), ids [N], visibility [N], orig_size (width, height), video, frame."""
+    """One item per frame of a split, in video and frame order: image [3, 1088, 1920] (resized, scaled to 0-1,
+    normalized), boxes [N, 4] (cx, cy, w, h fractions), ids [N], visibility [N], orig_size (width, height), video, frame."""
 
     def __init__(self, split):
         frames = read("frames")
         self.frames = frames[frames["split"] == split].sort_values(["video", "frame"]).reset_index(drop=True)
         boxes = read("boxes")
         boxes = boxes[boxes["split"] == split]
+        # each frame's boxes, one row per person: cx, cy, w, h, id, visibility
         self.boxes = {key: g[["cx", "cy", "w", "h", "id", "visibility"]].to_numpy()
                       for key, g in boxes.groupby(["video", "frame"])}
         stats = json.loads((PREPARED / "pixel_stats.json").read_text())
@@ -53,7 +55,7 @@ class MOT17Frames(Dataset):
 
     def __getitem__(self, i):
         row = self.frames.iloc[i]
-        b = self.boxes.get((row["video"], row["frame"]), np.zeros((0, 6)))
+        b = self.boxes.get((row["video"], row["frame"]), np.zeros((0, 6)))     # a frame can have no one in it
         image = open_frame(row["image_path"]).resize((WIDTH, HEIGHT), Image.BILINEAR)
         return {"image": TF.normalize(TF.to_tensor(image), self.mean, self.std),
                 "boxes": torch.tensor(b[:, :4], dtype=torch.float32),
@@ -64,25 +66,32 @@ class MOT17Frames(Dataset):
 
 
 class MOT17FramePairs(Dataset):
-    """One item per pair of consecutive frames (t-1, t) of the same video."""
+    """One item per pair of consecutive frames (t-1, t) of the same video. With max_gap > 1 (training for a tracker
+    that remembers people for max_gap frames), the first frame of the pair is t-k instead, with k drawn from 1 to
+    max_gap again for every item, never before the video's first frame."""
 
-    def __init__(self, split):
+    def __init__(self, split, max_gap=1):
         self.frames = MOT17Frames(split)
+        self.max_gap = max_gap
         f = self.frames.frames
         self.pairs = [i for i in range(1, len(f))
                       if f["video"][i] == f["video"][i - 1] and f["frame"][i] == f["frame"][i - 1] + 1]
+        self.back = (f["frame"] - f.groupby("video")["frame"].transform("min")).tolist()   # earlier frames of its video
+        if max_gap > 1:
+            assert (f.groupby("video")["frame"].diff().dropna() == 1).all(), "gaps need every frame of each video"
 
     def __len__(self):
         return len(self.pairs)
 
     def __getitem__(self, i):
         j = self.pairs[i]
-        return self.frames[j - 1], self.frames[j]
+        k = random.randint(1, min(self.max_gap, self.back[j])) if self.max_gap > 1 else 1
+        return self.frames[j - k], self.frames[j]
 
 
 def collate(items):
-    """Images stack into [B, 3, 1088, 1920]; everything else stays a list (frames have different numbers of boxes).
-    Pairs give (batch of frames t-1, batch of frames t)."""
+    """Frames: the images stack into [B, 3, 1088, 1920]; everything else stays a list, because frames have different
+    numbers of boxes. Pairs: (batch of frames t-1, batch of frames t)."""
     if isinstance(items[0], tuple):
         return collate([p[0] for p in items]), collate([p[1] for p in items])
     batch = {key: [item[key] for item in items] for key in items[0]}
@@ -95,11 +104,3 @@ def make_loader(dataset, shuffle, batch_size=2, num_workers=0):
     aren't restarted every epoch."""
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, collate_fn=collate, num_workers=num_workers,
                       pin_memory=torch.cuda.is_available(), persistent_workers=num_workers > 0)
-
-
-def to_device(batch, device):
-    """Move a batch (or a (t-1, t) pair of batches) to the device: the images and every box / ID tensor."""
-    if isinstance(batch, tuple):
-        return tuple(to_device(b, device) for b in batch)
-    move = lambda v: v.to(device, non_blocking=True) if torch.is_tensor(v) else v
-    return {k: move(v) if torch.is_tensor(v) else [move(x) for x in v] for k, v in batch.items()}
