@@ -2,6 +2,9 @@
 # Only the data subfolders are ignored, so the notebook in MOT17/MOT17/ stays trackable.
 MOT17/MOT17/train/
 MOT17/MOT17/test/
+# MOT20 (the test video MOT20-02 comes from it; linked into MOT17/MOT17/train/ as MOT20-02-FRCNN): never commit it.
+MOT20/
+MOT20Labels/
 
 # Generated files (CSVs, figures, reports). The notebook rebuilds them.
 outputs/

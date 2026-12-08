@@ -30,16 +30,26 @@ APS360-2026-Multi-Object-Tracking-Project/
 
 The data (about 5.7 GB) is git-ignored and is never modified by the code.
 
+The test video, **MOT20-02**, comes from MOT20 (https://motchallenge.net/data/MOT20/): unzip it to
+`MOT20/MOT20/train/MOT20-02/` in the project folder, then link it into the MOT17 training folder once (PowerShell, from
+the project folder), so every notebook reads it like the MOT17 videos:
+
+```
+New-Item -ItemType Junction -Path MOT17\MOT17\train\MOT20-02-FRCNN -Target MOT20\MOT20\train\MOT20-02
+```
+
+MOT20 is git-ignored too.
+
 ## Notebooks (in `MOT17/MOT17/`, run in this order with Restart kernel -> Run all)
 
 1. **`Exploratory data analysis.ipynb`**: cleans the ground truth (pedestrians with `class = 1`, `use = 1`), shows
    statistics before and after cleaning, splits by whole video (train = MOT17-02, 04, 05, 09, 11; val = MOT17-10;
-   test = MOT17-13), computes the training pixel mean/std, and shows one sample exactly as a model receives it.
+   test = MOT20-02, from MOT20, which no model or search has seen), computes the training pixel mean/std, and shows one sample exactly as a model receives it.
    It writes `outputs/data/` (`videos.csv`, `frames.csv`, `boxes.csv`, `pixel_stats.json`, `stats_before_after.csv`,
    `sample_item.pt`) and `mot17_data.py`, the shared code every notebook uses to load frames (resized to 1920 x 1088,
    normalized), convert boxes and build the PyTorch datasets. Edit `mot17_data.py` in the notebook's section 0, not by hand.
 2. **`DeepSORT baseline.ipynb`**: Faster R-CNN → DeepSORT. Our own Faster R-CNN (torchvision ResNet-50-FPN, COCO
-   weights) detects people in each frame, DeepSORT tracks them, and TrackEval scores MOT17-10 and MOT17-13. It runs
+   weights) detects people in each frame, DeepSORT tracks them, and TrackEval scores MOT17-10 and MOT20-02. It runs
    end to end every time (about 3 minutes on the GPU). Results in `outputs/deepsort/`: `results.csv` (scores and
    speed), the tracker files, the detector's boxes (`detections/`) and the figures. Section 8 runs DeepSORT on the
    ground-truth boxes, for the report's identification metric (`trackers/DeepSORT_on_ground_truth/`).
@@ -47,13 +57,13 @@ The data (about 5.7 GB) is git-ignored and is never modified by the code.
    videos to find people. It gives boxes only: YOLO's tracker and IDs are never used. Optuna tunes the learning rate,
    frozen layers and image size on MOT17-10 (mAP@0.5); each trial keeps its best epoch and stops after 5 epochs with
    no gain. It writes the final weights `models/yolo11/yolo11l_mot17.pt`
-   (with `yolo11l_mot17.json`: settings and scores) and the boxes of MOT17-10 and MOT17-13 to
+   (with `yolo11l_mot17.json`: settings and scores) and the boxes of MOT17-10 and MOT20-02 to
    `outputs/detector/detections/`. Results in `outputs/detector/`.
 4. **`Model.ipynb`**: Rowan's model, version 3. It reads the YOLO boxes and gives each person an ID with its own
    transformer (crop → 16 × 16 patch tokens + the box's position → 4 transformer layers → vector), trained from scratch
    and tuned with Optuna on MOT17-10 (IDF1: how long each person keeps one ID). The tracker remembers each person for
    10 frames after it last saw them, and the transformer trains on pairs of frames up to 10 apart. It compares the result with the DeepSORT baseline, versions 1 and 2, and
-   the overlap rule on the same YOLO boxes. M.10 shows the final model's sample images (four MOT17-13 frames in three
+   the overlap rule on the same YOLO boxes. M.10 shows the final model's sample images (four MOT20-02 frames in three
    2 × 2 grids: original, object detection, object identification) and its training, validation and testing loss per
    epoch; these are the notebook's only graphs. It ends with every trial's validation IDF1 per epoch (M.11, a table) and a check of what each part of
    the transformer adds on the validation video (M.12: box position, image, each layer). M.13 gathers the results in
